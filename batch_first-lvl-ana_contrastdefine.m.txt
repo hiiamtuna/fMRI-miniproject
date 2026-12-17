@@ -1,0 +1,161 @@
+﻿%% SPM first-level (fMRI model specification + estimation) for all subjects
+% Settings copied from the sub-12 batch screenshots:
+%   units = seconds, TR = 0.8, microtime resolution = 16, microtime onset = 8,
+%   one session with 2290 scans, conditions base1 / base2, HPF = 128
+clear; clc;
+spm('defaults','fmri');
+spm_jobman('initcfg');
+%% ======================= USER SETTINGS =======================
+cfg.root      = 'C:\fMRI_MiniProject\Michigan-Human-Anesthesia-fMRI';
+cfg.subjects  = {};          % e.g. {'sub-02','sub-03'}; empty = every sub-* folder in cfg.root
+cfg.exclude   = {};          % e.g. {'sub-08'}
+cfg.funcDir   = 'func';      % functional folder inside each subject folder
+% Preprocessed images, e.g. swsub-12_task-imagery_run-1_bold.nii
+% Order matters: first entry = base1, second entry = base2 (concatenated into one session)
+cfg.runTag    = {'run-1', 'run-4'};
+cfg.runFilter = cellfun(@(t) ['^swsub-.*_task-imagery_' t '_bold\.nii$'], cfg.runTag, 'UniformOutput', false);
+% (works for 3D and 4D files; change '\.nii$' if your files are .img)
+cfg.outSubdir = '';          % '' = save SPM.mat directly in the sub-XX folder (as in your screenshot)
+                            % or e.g. 'first_level' to use sub-XX\first_level
+cfg.overwrite = true;        % true  = delete old first-level results and redo
+                            % false = skip subjects that already have SPM.mat
+% Timing parameters
+cfg.units   = 'secs';
+cfg.TR      = 0.8;
+cfg.fmri_t  = 16;            % microtime resolution
+cfg.fmri_t0 = 8;             % microtime onset
+cfg.hpf     = 128;
+cfg.nScansExpected = 2290;   % sanity check; set [] to skip
+% Conditions (seconds), same values as in the screenshots
+cfg.cond(1) = struct('name','base1','onset',0,  'duration',458);
+cfg.cond(2) = struct('name','base2','onset',458,'duration',916);
+% Optional extras
+cfg.useMotion     = false;               % add rp_*.txt as multiple regressors (screenshot had none)
+cfg.motionFilter  = '^rp_.*\.txt$';      % one rp file per run, concatenated in run order
+cfg.estimate      = true;                % run model estimation after specification
+cfg.makeContrasts = true;                % t-contrasts: base1 [1 0], base2 [0 1]
+%% ==============================================================
+%% Subject list
+if isempty(cfg.subjects)
+   d = dir(fullfile(cfg.root,'sub-*'));
+   d = d([d.isdir]);
+   cfg.subjects = sort({d.name});
+end
+cfg.subjects = setdiff(cfg.subjects, cfg.exclude, 'stable');
+nSub   = numel(cfg.subjects);
+status = repmat({''}, nSub, 1);
+for i = 1:nSub
+   sub      = cfg.subjects{i};
+   funcPath = fullfile(cfg.root, sub, cfg.funcDir);
+   outDir   = fullfile(cfg.root, sub, cfg.outSubdir);
+   spmFile  = fullfile(outDir, 'SPM.mat');
+   fprintf('\n===== %s (%d/%d) =====\n', sub, i, nSub);
+   try
+       if exist(spmFile,'file')
+           if ~cfg.overwrite
+               status{i} = 'skipped (already done)';
+               fprintf('  SPM.mat exists -> skipped\n');
+               continue
+           end
+           fprintf('  SPM.mat exists -> overwriting\n');
+           clean_old_results(outDir);
+       end
+       if ~exist(outDir,'dir'), mkdir(outDir); end
+       scans = {};
+       for r = 1:numel(cfg.runFilter)
+           f = spm_select('ExtFPList', funcPath, cfg.runFilter{r}, Inf);
+           f = cellstr(f);
+           f = f(~cellfun(@isempty, f));
+           if isempty(f)
+               error('No files match "%s" in %s', cfg.runFilter{r}, funcPath);
+           end
+           fprintf('  run %d: %d volumes\n', r, numel(f));
+           scans = [scans; f]; 
+       end
+       if ~isempty(cfg.nScansExpected) && numel(scans) ~= cfg.nScansExpected
+           error('Found %d scans, expected %d', numel(scans), cfg.nScansExpected);
+       end
+       multi_reg = {''};
+       if cfg.useMotion
+           R = [];
+           for r = 1:numel(cfg.runFilter)
+               rp  = spm_select('FPList', funcPath, ['^rp_.*' cfg.runTag{r} '_bold.*\.txt$']);
+               if isempty(rp), error('No rp file found for run %d', r); end
+               R = [R; load(deblank(rp(1,:)))];
+           end
+           if size(R,1) ~= numel(scans)
+               error('Motion rows (%d) ~= number of scans (%d)', size(R,1), numel(scans));
+           end
+           regFile = fullfile(outDir, 'motion_regressors.txt');
+           save(regFile, 'R', '-ascii');
+           multi_reg = {regFile};
+       end
+       clear matlabbatch
+       matlabbatch{1}.spm.stats.fmri_spec.dir            = {outDir};
+       matlabbatch{1}.spm.stats.fmri_spec.timing.units   = cfg.units;
+       matlabbatch{1}.spm.stats.fmri_spec.timing.RT      = cfg.TR;
+       matlabbatch{1}.spm.stats.fmri_spec.timing.fmri_t  = cfg.fmri_t;
+       matlabbatch{1}.spm.stats.fmri_spec.timing.fmri_t0 = cfg.fmri_t0;
+       matlabbatch{1}.spm.stats.fmri_spec.sess(1).scans = scans;
+       for c = 1:numel(cfg.cond)
+           matlabbatch{1}.spm.stats.fmri_spec.sess(1).cond(c).name     = cfg.cond(c).name;
+           matlabbatch{1}.spm.stats.fmri_spec.sess(1).cond(c).onset    = cfg.cond(c).onset;
+           matlabbatch{1}.spm.stats.fmri_spec.sess(1).cond(c).duration = cfg.cond(c).duration;
+           matlabbatch{1}.spm.stats.fmri_spec.sess(1).cond(c).tmod     = 0;
+           matlabbatch{1}.spm.stats.fmri_spec.sess(1).cond(c).pmod     = struct('name', {}, 'param', {}, 'poly', {});
+           matlabbatch{1}.spm.stats.fmri_spec.sess(1).cond(c).orth     = 1;
+       end
+       matlabbatch{1}.spm.stats.fmri_spec.sess(1).multi     = {''};
+       matlabbatch{1}.spm.stats.fmri_spec.sess(1).regress   = struct('name', {}, 'val', {});
+       matlabbatch{1}.spm.stats.fmri_spec.sess(1).multi_reg = multi_reg;
+       matlabbatch{1}.spm.stats.fmri_spec.sess(1).hpf       = cfg.hpf;
+       matlabbatch{1}.spm.stats.fmri_spec.fact             = struct('name', {}, 'levels', {});
+       matlabbatch{1}.spm.stats.fmri_spec.bases.hrf.derivs = [0 0];
+       matlabbatch{1}.spm.stats.fmri_spec.volt             = 1;
+       matlabbatch{1}.spm.stats.fmri_spec.global           = 'None';
+       matlabbatch{1}.spm.stats.fmri_spec.mthresh          = 0.8;
+       matlabbatch{1}.spm.stats.fmri_spec.mask             = {''};
+       matlabbatch{1}.spm.stats.fmri_spec.cvi              = 'AR(1)';
+       k = 1;
+       if cfg.estimate
+           k = k + 1;
+           matlabbatch{k}.spm.stats.fmri_est.spmmat           = {spmFile};
+           matlabbatch{k}.spm.stats.fmri_est.write_residuals  = 0;
+           matlabbatch{k}.spm.stats.fmri_est.method.Classical = 1;
+       end
+       if cfg.estimate && cfg.makeContrasts
+           k = k + 1;
+           matlabbatch{k}.spm.stats.con.spmmat = {spmFile};
+           for c = 1:numel(cfg.cond)
+               w = zeros(1, numel(cfg.cond)); w(c) = 1;
+               matlabbatch{k}.spm.stats.con.consess{c}.tcon.name    = cfg.cond(c).name;
+               matlabbatch{k}.spm.stats.con.consess{c}.tcon.weights = w;
+               matlabbatch{k}.spm.stats.con.consess{c}.tcon.sessrep = 'none';
+           end
+           matlabbatch{k}.spm.stats.con.delete = 1;
+       end
+       save(fullfile(outDir,'firstlevel_batch_job.mat'), 'matlabbatch');
+       spm_jobman('run', matlabbatch);
+       status{i} = 'done';
+   catch ME
+       status{i} = ['FAILED: ' ME.message];
+       fprintf(2, '  %s FAILED: %s\n', sub, ME.message);
+   end
+end
+fprintf('\n================ SUMMARY ================\n');
+for i = 1:nSub
+   fprintf('%-10s %s\n', cfg.subjects{i}, status{i});
+end
+function clean_old_results(outDir)
+pats = {'SPM.mat','beta_*.nii','beta_*.img','beta_*.hdr', ...
+       'con_*.nii','con_*.img','con_*.hdr', ...
+       'ess_*.nii','spmT_*.nii','spmT_*.img','spmT_*.hdr','spmF_*.nii', ...
+       'ResMS.nii','ResMS.img','ResMS.hdr','RPV.nii','RPV.img','RPV.hdr', ...
+       'mask.nii','mask.img','mask.hdr','ResI_*.nii'};
+for p = 1:numel(pats)
+   f = dir(fullfile(outDir, pats{p}));
+   for q = 1:numel(f)
+       delete(fullfile(f(q).folder, f(q).name));
+   end
+end
+end

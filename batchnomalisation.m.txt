@@ -1,0 +1,67 @@
+﻿dataRoot = 'C:\fMRI_MiniProject\Michigan-Human-Anesthesia-fMRI';
+subjects = {'sub-03','sub-04','sub-05','sub-06','sub-07', ...
+          'sub-12','sub-13','sub-14','sub-17','sub-18', ...
+          'sub-22','sub-23','sub-25','sub-26','sub-27'};
+run   = 'task-imagery_run-1';  
+nVols = Inf;               
+tpmFile = fullfile(spm('Dir'), 'tpm', 'TPM.nii');
+skipIfDone = true;            
+spm('defaults', 'fmri');
+spm_jobman('initcfg');
+failed = {};
+for s = 1:numel(subjects)
+  subj    = subjects{s};
+  funcDir = fullfile(dataRoot, subj, 'func');
+  fprintf('\n=== %s (%d/%d) ===\n', subj, s, numel(subjects));
+  try
+      m = spm_select('FPList', funcDir, ['^mean' subj '_.*' run '.*bold\.nii$']);
+      if isempty(m)
+          error('Mean image not found in %s (did Realign finish?)', funcDir);
+      end
+      m = cellstr(m);
+      if numel(m) > 1
+          error('More than one mean image matched: %s', strjoin(m, ', '));
+      end
+      meanImg = [m{1} ',1'];
+      f = spm_select('FPList', funcDir, ['^' subj '_.*' run '.*bold\.nii$']);
+      if isempty(f)
+          error('Functional file not found in %s', funcDir);
+      end
+      f = cellstr(f);
+      if numel(f) > 1
+          error('More than one functional file matched: %s', strjoin(f, ', '));
+      end
+      if skipIfDone && exist(fullfile(funcDir, ['w' spm_file(f{1}, 'filename')]), 'file')
+          fprintf('  w* file already exists, skipping.\n');
+          continue;
+      end
+      vols = cellstr(spm_select('ExtFPList', funcDir, ['^' spm_file(f{1}, 'filename') '$'], Inf));
+      if ~isinf(nVols)
+          vols = vols(1:min(nVols, numel(vols)));
+      end
+      fprintf('  Source: %s\n  Writing %d volumes\n', spm_file(m{1}, 'filename'), numel(vols));
+      matlabbatch = {};
+      matlabbatch{1}.spm.spatial.normalise.estwrite.subj.vol      = {meanImg};
+      matlabbatch{1}.spm.spatial.normalise.estwrite.subj.resample = vols;
+      matlabbatch{1}.spm.spatial.normalise.estwrite.eoptions.biasreg  = 0.0001; 
+      matlabbatch{1}.spm.spatial.normalise.estwrite.eoptions.biasfwhm = 60;     
+      matlabbatch{1}.spm.spatial.normalise.estwrite.eoptions.tpm      = {tpmFile};
+      matlabbatch{1}.spm.spatial.normalise.estwrite.eoptions.affreg   = 'mni';  
+      matlabbatch{1}.spm.spatial.normalise.estwrite.eoptions.reg      = [0 0.001 0.5 0.05 0.2];
+      matlabbatch{1}.spm.spatial.normalise.estwrite.eoptions.fwhm     = 0;
+      matlabbatch{1}.spm.spatial.normalise.estwrite.eoptions.samp     = 3;      
+      matlabbatch{1}.spm.spatial.normalise.estwrite.woptions.bb     = [-78 -112 -70; 78 76 85];
+      matlabbatch{1}.spm.spatial.normalise.estwrite.woptions.vox    = [3 3 3];
+      matlabbatch{1}.spm.spatial.normalise.estwrite.woptions.interp = 4;        
+      matlabbatch{1}.spm.spatial.normalise.estwrite.woptions.prefix = 'w';
+      spm_jobman('run', matlabbatch);
+      fprintf('  Done: %s\n', subj);
+  catch ME
+      warning('Normalise failed for %s: %s', subj, ME.message);
+      failed{end+1} = subj;
+  end
+end
+fprintf('\nFinished. %d/%d subjects processed without error.\n', numel(subjects) - numel(failed), numel(subjects));
+if ~isempty(failed)
+  fprintf('Failed: %s\n', strjoin(failed, ', '));
+end

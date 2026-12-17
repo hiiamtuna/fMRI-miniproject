@@ -1,0 +1,42 @@
+﻿clear; clc;
+root = 'C:\fMRI_MiniProject\Michigan-Human-Anesthesia-fMRI';
+subs = {'sub-04','sub-05','sub-06','sub-07', ...
+      'sub-12','sub-13','sub-14','sub-17','sub-18', ...
+      'sub-22','sub-23','sub-25','sub-26','sub-27'};
+task = 'imagery';
+runs = [1 4];              
+doReslice = true;            
+spm('defaults','fmri');
+spm_jobman('initcfg');
+for n = 1:numel(subs)
+  try
+      data = cell(numel(runs),1);
+      for s = 1:numel(runs)
+          fname = sprintf('%s_task-%s_run-%d_bold.nii', subs{n}, task, runs(s));
+          f = dir(fullfile(root, subs{n}, '**', fname));
+          assert(~isempty(f), 'Missing %s (unzip .nii.gz first if needed)', fname);
+          vols = spm_select('ExtList', f(1).folder, ['^' regexptranslate('escape',fname) '$'], Inf);
+          data{s} = cellstr(vols);
+          fprintf('%s run-%d: %d volumes\n', subs{n}, runs(s), numel(data{s}));
+      end
+      clear matlabbatch
+      matlabbatch{1}.spm.spatial.realign.estwrite.data = data;
+      matlabbatch{1}.spm.spatial.realign.estwrite.eoptions.quality = 0.95;
+      matlabbatch{1}.spm.spatial.realign.estwrite.eoptions.sep     = 1.5;
+      matlabbatch{1}.spm.spatial.realign.estwrite.eoptions.fwhm    = 6;
+      matlabbatch{1}.spm.spatial.realign.estwrite.eoptions.rtm     = 1;  
+      matlabbatch{1}.spm.spatial.realign.estwrite.eoptions.interp  = 2;
+      matlabbatch{1}.spm.spatial.realign.estwrite.eoptions.wrap    = [0 0 0];
+      matlabbatch{1}.spm.spatial.realign.estwrite.eoptions.weight  = '';
+      if doReslice, which = [2 1]; else, which = [0 1]; end
+      matlabbatch{1}.spm.spatial.realign.estwrite.roptions.which  = which;
+      matlabbatch{1}.spm.spatial.realign.estwrite.roptions.interp = 4;
+      matlabbatch{1}.spm.spatial.realign.estwrite.roptions.wrap   = [0 0 0];
+      matlabbatch{1}.spm.spatial.realign.estwrite.roptions.mask   = 1;
+      matlabbatch{1}.spm.spatial.realign.estwrite.roptions.prefix = 'r';
+      spm_jobman('run', matlabbatch);
+      fprintf('>>> %s done\n\n', subs{n});
+  catch ME
+      fprintf(2, '!!! %s FAILED: %s\n\n', subs{n}, ME.message);
+  end
+end

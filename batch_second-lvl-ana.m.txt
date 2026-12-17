@@ -1,0 +1,92 @@
+﻿clear; clc;
+spm('defaults','fmri');
+spm_jobman('initcfg');
+cfg.root      = 'C:\fMRI_MiniProject\Michigan-Human-Anesthesia-fMRI';
+cfg.subjects  = {};         
+cfg.exclude   = {};         
+cfg.firstSub  = '';          
+cfg.con1      = 'con_0001.nii';   
+cfg.con2      = 'con_0002.nii';   
+cfg.outDir    = fullfile(cfg.root, 'second_level', 'base1_vs_base2');
+cfg.overwrite = true;        
+cfg.estimate  = true;
+cfg.makeContrasts = true;
+if isempty(cfg.subjects)
+   d = dir(fullfile(cfg.root,'sub-*'));
+   d = d([d.isdir]);
+   cfg.subjects = sort({d.name});
+end
+cfg.subjects = setdiff(cfg.subjects, cfg.exclude, 'stable');
+used = {}; f1 = {}; f2 = {};
+for i = 1:numel(cfg.subjects)
+   s  = cfg.subjects{i};
+   a  = fullfile(cfg.root, s, cfg.firstSub, cfg.con1);
+   b  = fullfile(cfg.root, s, cfg.firstSub, cfg.con2);
+   if exist(a,'file') && exist(b,'file')
+       used{end+1} = s; f1{end+1} = a; f2{end+1} = b;
+   else
+       warning('%s: missing %s or %s -> excluded', s, cfg.con1, cfg.con2);
+   end
+end
+nSub = numel(used);
+if nSub < 2, error('Need at least 2 subjects with both con files (found %d).', nSub); end
+fprintf('Paired t-test with %d subjects:\n  %s\n', nSub, strjoin(used, ', '));
+spmFile = fullfile(cfg.outDir, 'SPM.mat');
+if exist(spmFile,'file')
+   if ~cfg.overwrite
+       error('SPM.mat already exists in %s (set cfg.overwrite = true to redo).', cfg.outDir);
+   end
+   fprintf('Existing results found -> overwriting\n');
+   clean_old_results(cfg.outDir);
+end
+if ~exist(cfg.outDir,'dir'), mkdir(cfg.outDir); end
+clear matlabbatch
+matlabbatch{1}.spm.stats.factorial_design.dir = {cfg.outDir};
+for i = 1:nSub
+   matlabbatch{1}.spm.stats.factorial_design.des.pt.pair(i).scans = {[f1{i} ',1']; [f2{i} ',1']};
+end
+matlabbatch{1}.spm.stats.factorial_design.des.pt.gmsca  = 0;   % grand mean scaling: No
+matlabbatch{1}.spm.stats.factorial_design.des.pt.ancova = 0;   % ANCOVA: No
+matlabbatch{1}.spm.stats.factorial_design.cov           = struct('c', {}, 'cname', {}, 'iCFI', {}, 'iCC', {});
+matlabbatch{1}.spm.stats.factorial_design.multi_cov     = struct('files', {}, 'iCFI', {}, 'iCC', {});
+matlabbatch{1}.spm.stats.factorial_design.masking.tm.tm_none = 1;
+matlabbatch{1}.spm.stats.factorial_design.masking.im         = 1;   % implicit mask: Yes
+matlabbatch{1}.spm.stats.factorial_design.masking.em         = {''};
+matlabbatch{1}.spm.stats.factorial_design.globalc.g_omit     = 1;
+matlabbatch{1}.spm.stats.factorial_design.globalm.gmsca.gmsca_no = 1;
+matlabbatch{1}.spm.stats.factorial_design.globalm.glonorm    = 1;
+k = 1;
+if cfg.estimate
+   k = k + 1;
+   matlabbatch{k}.spm.stats.fmri_est.spmmat           = {spmFile};
+   matlabbatch{k}.spm.stats.fmri_est.write_residuals  = 0;
+   matlabbatch{k}.spm.stats.fmri_est.method.Classical = 1;
+end
+if cfg.estimate && cfg.makeContrasts
+   % Design columns: [base1 base2 subject1 ... subjectN]
+   z = zeros(1, nSub);
+   k = k + 1;
+   matlabbatch{k}.spm.stats.con.spmmat = {spmFile};
+   matlabbatch{k}.spm.stats.con.consess{1}.tcon.name    = 'base1 > base2';
+   matlabbatch{k}.spm.stats.con.consess{1}.tcon.weights = [1 -1 z];
+   matlabbatch{k}.spm.stats.con.consess{1}.tcon.sessrep = 'none';
+   matlabbatch{k}.spm.stats.con.consess{2}.tcon.name    = 'base2 > base1';
+   matlabbatch{k}.spm.stats.con.consess{2}.tcon.weights = [-1 1 z];
+   matlabbatch{k}.spm.stats.con.consess{2}.tcon.sessrep = 'none';
+   matlabbatch{k}.spm.stats.con.delete = 1;
+end
+save(fullfile(cfg.outDir, 'secondlevel_paired_job.mat'), 'matlabbatch', 'used');
+spm_jobman('run', matlabbatch);
+fprintf('\nDone. Results in %s\n', cfg.outDir);
+%% ---------- local function ----------
+function clean_old_results(outDir)
+% Remove previous second-level outputs in outDir only
+pats = {'SPM.mat','beta_*.nii','con_*.nii','ess_*.nii','spmT_*.nii','spmF_*.nii', ...
+       'ResMS.nii','RPV.nii','mask.nii','ResI_*.nii'};
+for p = 1:numel(pats)
+   f = dir(fullfile(outDir, pats{p}));
+   for q = 1:numel(f)
+       delete(fullfile(f(q).folder, f(q).name));
+   end
+end
+end

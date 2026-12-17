@@ -1,0 +1,15 @@
+﻿root = pwd;
+
+files = dir(fullfile(root, '**', '*.nii.gz'));
+files = files(~contains({files.folder}, skip));
+fprintf('%d files to check\n', numel(files));
+
+for i = 1:numel(files)
+    target = fullfile(files(i).folder, erase(files(i).name, '.gz'));
+    if exist(target, 'file')
+        continue;   % already unzipped
+    end
+    fprintf('%d/%d  %s\n', i, numel(files), files(i).name);
+    gunzip(fullfile(files(i).folder, files(i).name), files(i).folder);
+end
+disp('Done');

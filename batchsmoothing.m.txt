@@ -1,0 +1,28 @@
+﻿spm('defaults','FMRI');
+spm_jobman('initcfg');
+root   = 'C:\fMRI_MiniProject\Michigan-Human-Anesthesia-fMRI';
+runs   = [1 4];
+inpref = 'w';  
+subs = {'sub-04','sub-06','sub-07','sub-12','sub-13','sub-14', ...
+       'sub-17','sub-18','sub-22','sub-23','sub-25','sub-26'};
+for s = 1:numel(subs)
+  funcdir = fullfile(root, subs{s}, 'func');
+  for r = runs
+     
+      pat   = sprintf('^%s%s_task-imagery_run-%d_bold\\.nii$', inpref, subs{s}, r);
+      files = spm_select('ExtFPList', funcdir, pat, Inf);
+      if isempty(files)
+          warning('No files found: %s run-%d (pattern %s)', subs{s}, r, pat);
+          continue
+      end
+      fprintf('Smoothing %s run-%d (%d volumes)\n', subs{s}, r, size(files,1));
+      matlabbatch = {};
+      matlabbatch{1}.spm.spatial.smooth.data   = cellstr(files);
+      matlabbatch{1}.spm.spatial.smooth.fwhm   = [6 6 6];
+      matlabbatch{1}.spm.spatial.smooth.dtype  = 0;   
+      matlabbatch{1}.spm.spatial.smooth.im     = 0;  
+      matlabbatch{1}.spm.spatial.smooth.prefix = 's';
+      spm_jobman('run', matlabbatch);
+  end
+end
+disp('Smoothing finished.');
